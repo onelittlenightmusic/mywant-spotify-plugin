@@ -247,11 +247,18 @@ wantType:
       initialValue: 10
 
     - name: skill_poll_interval_ms
-      description: Action-check interval in milliseconds. Small value keeps controls responsive; the script internally throttles Spotify API calls (5s while playing, 30s while idle) and refuses to call at all while rate limited.
+      description: Action-check interval in milliseconds — how soon a play/pause/next press is carried out. The script internally throttles Spotify API calls (5s while playing, 30s while idle) and refuses to call at all while rate limited. Was 300; on a small shared CPU even a resident check three times a second is most of what the machine does, and a second is quick enough for a button.
       type: int
       label: goal
       persistent: true
-      initialValue: 300
+      initialValue: 1000
+
+    - name: skill_serve
+      description: Keep one python3 alive and send it a request per tick (main.py serve mode) instead of starting an interpreter every tick. Starting python3 and importing urllib is most of the cost of a tick.
+      type: bool
+      label: current
+      persistent: true
+      initialValue: true
 
     - name: last_state_poll_at
       description: Unix timestamp (ms) of the last successful Spotify playback state fetch. Used by the script to throttle API calls.
@@ -297,8 +304,10 @@ wantType:
     current:
       skill_path: "~/.mywant/custom-types/mywant-spotify-plugin/main.py"
       skill_json_arg_template: '{"action":"%{spotify_action}","oauth_code":"%{oauth_code}","rate_limit_until":"%{rate_limit_until}","last_state_poll_at":"%{last_state_poll_at}","want_name":"%{want_name}"}'
+      skill_serve: true
     goal:
       skill_timeout_seconds: 5
+      skill_poll_interval_ms: 1000
 
   requires:
     - monitor_mrs_agent
