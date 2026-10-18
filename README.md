@@ -10,7 +10,8 @@ state field and the monitor checks it every 300 ms.
 
 No credential is stored in this repository. The client ID and secret come from
 the environment, and OAuth tokens are written to
-`~/.mywant/secrets/spotify_tokens.json` (chmod 600) — never into want state,
+`~/.mywant/plugin-data/mywant-spotify-plugin/spotify_tokens.json` (chmod 600;
+`~/.mywant/secrets/` when run without `mywant runner`) — never into want state,
 script arguments, or logs.
 
 ## Install

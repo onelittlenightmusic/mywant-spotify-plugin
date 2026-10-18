@@ -9,7 +9,9 @@ Called by monitor_mrs_agent on each polling tick. Receives a JSON argument:
 "want_name" is the engine-provided %{want_name} — used as the OAuth `state` so
 the callback can find this want regardless of what it was named.
 
-Tokens are stored in ~/.mywant/secrets/spotify_tokens.json (NOT in args/logs).
+Tokens are stored in the plugin's data directory (MYWANT_PLUGIN_DATA, i.e.
+~/.mywant/plugin-data/mywant-spotify-plugin/; ~/.mywant/secrets without a
+runner) as spotify_tokens.json (NOT in args/logs).
 Credentials come from environment variables:
   SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET
 """
@@ -25,7 +27,11 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-TOKENS_FILE = os.path.expanduser("~/.mywant/secrets/spotify_tokens.json")
+# Where this plugin may keep files: plugin-data/<plugin>, given by the runner
+# that shuts it in (mywant runner), and the old secrets directory when it is
+# run without one — which a sandboxed run can no longer see.
+DATA_DIR = os.environ.get("MYWANT_PLUGIN_DATA") or os.path.expanduser("~/.mywant/secrets")
+TOKENS_FILE = os.path.join(DATA_DIR, "spotify_tokens.json")
 # Our own record of when we last polled Spotify, keyed by want name. The engine
 # is supposed to round-trip last_state_poll_at through want state, but that has
 # been unreliable — when it comes back as "0" the 5s throttle never engages and
@@ -37,7 +43,7 @@ TOKENS_FILE = os.path.expanduser("~/.mywant/secrets/spotify_tokens.json")
 # round-trip that came back empty turned the backoff off entirely — which is
 # how a limited app went on being asked every five seconds until Spotify
 # answered with hours of Retry-After.
-POLL_STATE_FILE = os.path.expanduser("~/.mywant/secrets/spotify_poll_state.json")
+POLL_STATE_FILE = os.path.join(DATA_DIR, "spotify_poll_state.json")
 
 try:
     import certifi
