@@ -38,6 +38,23 @@ wantType:
   # source field, and here that is the song playing right now.
   finalResultField: track_name
 
+  # When it tells of a song (the engine's timings): every song is kept to the
+  # history, but by default murmured only when the album changes, and pushed
+  # at none — a want chooses otherwise in its labels murmur / notify
+  # ("track,start", "all", "none").
+  timings:
+    - name: track
+      description: 曲が変わるたび
+      onChange: track_name
+    - name: album
+      description: アルバムが変わったとき
+      onChange: album_name
+      murmur: true
+    - name: start
+      description: 再生を始めたとき
+      if: is_playing
+      onChange: is_playing
+
   parameters:
     # X on this card marks the ALBUM, not the track.
     #
