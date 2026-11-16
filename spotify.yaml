@@ -26,6 +26,7 @@ wantType:
     category: media
     pattern: independent
     labels:
+      aliases: "spotify,music,音楽"
       riffable: source
       user-control: "true"
       # The tile says the one thing you look at a player for across a room:
