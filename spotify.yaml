@@ -44,6 +44,12 @@ wantType:
   # at none — a want chooses otherwise in its labels murmur / notify
   # ("track,start", "all", "none").
   timings:
+    # Only the moments below are news: not every answer (the standard
+    # timing "answer" turned off).
+    - name: answer
+      description: 新しい結果が出たとき（毎回は知らせない）
+      murmur: false
+      notify: false
     - name: track
       description: 曲が変わるたび
       onChange: track_name
