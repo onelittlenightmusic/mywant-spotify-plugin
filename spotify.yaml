@@ -52,13 +52,16 @@ wantType:
       notify: false
     - name: track
       description: 曲が変わるたび
+      icon: music
       onChange: track_name
     - name: album
       description: アルバムが変わったとき
+      icon: disc
       onChange: album_name
       murmur: true
     - name: start
       description: 再生を始めたとき
+      icon: play
       if: is_playing
       onChange: is_playing
 
