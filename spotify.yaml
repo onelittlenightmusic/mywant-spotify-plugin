@@ -26,6 +26,9 @@ wantType:
     category: media
     pattern: independent
     labels:
+      # What the robot reads a request against, when it asks Laya which want
+      # it is: the type in a few words of its own (laya-option).
+      laya-option: "Spotifyで流れている曲を見る"
       aliases: "spotify,music,音楽"
       riffable: source
       user-control: "true"
@@ -348,3 +351,12 @@ wantType:
           type: spotify
         spec:
           params: {}
+
+  # How a want of this type is asked for, in words, and what it is made with
+  # (want-spec asks): what reads requests (the robot, Laya) learns from these
+  # and is tested on them. A parameter left out is one the request does not say.
+  asks:
+    - say: "Spotify"
+      variants: ["Spotifyを出して", "Spotifyの再生中の曲"]
+    - say: "今流れてる曲を出して"
+      variants: ["今かかってる曲", "再生中の曲を見せて", "今聴いてる曲は？"]
