@@ -300,6 +300,10 @@ wantType:
       # persistent:false + volatile:true, which reset it to "0" every tick — the
       # throttle never engaged. Matches rate_limit_until, which round-trips fine.
       persistent: true
+      # Volatile as well as persistent: kept between ticks, but not a change to
+      # the want — every successful fetch moved it, and the board told every
+      # page the want had changed every three seconds while a song played.
+      volatile: true
       initialValue: "0"
       fetchFrom: mrs_raw_output
       onFetchData: "last_state_poll_at"
