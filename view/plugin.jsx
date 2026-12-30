@@ -62,6 +62,7 @@ function SpotifyContentSection({ want }) {
   const deviceName   = cur.device_name   || '';
   const volumePct    = Number(cur.volume_percent) || 0;
   const lastError    = cur.last_error    || '';
+  const noDevice     = !!cur.no_device;
   const pendingAction = cur.spotify_action || '';
   const oauthUrl     = cur.oauth_url     || '';
 
@@ -116,6 +117,9 @@ function SpotifyContentSection({ want }) {
     if (oauthUrl) {
       msg = e('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'center' } },
         e('div', { style: { color: 'rgba(255,255,255,0.5)', fontSize: 12 } }, 'Spotify に接続が必要です'),
+        // Why it is needed, when Spotify said (a revoked grant, a refused
+        // redirect): without it the button reads as a first-time setup.
+        lastError && e('div', { style: { color: '#ff6b6b', fontSize: 11, lineHeight: 1.5, textAlign: 'center', padding: '0 16px' } }, lastError),
         e('a', {
           href: oauthUrl, target: '_blank', rel: 'noreferrer',
           style: {
@@ -128,7 +132,19 @@ function SpotifyContentSection({ want }) {
     } else if (lastError) {
       msg = e('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'center' } },
         e('div', { style: { color: '#ff6b6b', fontSize: 12, lineHeight: 1.5, textAlign: 'center', padding: '0 16px' } }, lastError),
-        e(ControlBtn, { onClick: () => sendAction(id, 'play'), title: 'Play', size: 'lg' }, actionPending ? mkSpinner(22) : mkPlay(22)),
+        e('div', { style: { display: 'flex', gap: 12, alignItems: 'center' } },
+          // No device to play on: Spotify's web player in a tab of this
+          // browser becomes one; ▶ then plays there.
+          noDevice && e('a', {
+            href: 'https://open.spotify.com/', target: '_blank', rel: 'noreferrer',
+            style: {
+              display: 'inline-flex', alignItems: 'center', gap: 6,
+              background: SPOTIFY_GREEN, color: '#000', fontWeight: 700, fontSize: 13,
+              padding: '6px 16px', borderRadius: 20, textDecoration: 'none',
+            },
+          }, 'Spotify を開く'),
+          e(ControlBtn, { onClick: () => sendAction(id, 'play'), title: 'Play', size: 'lg' }, actionPending ? mkSpinner(22) : mkPlay(22)),
+        ),
       );
     } else {
       // Nothing playing (and no error/oauth issue) — still offer a Play button

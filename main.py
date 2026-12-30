@@ -6,14 +6,16 @@ Called by monitor_mrs_agent on each polling tick. Receives a JSON argument:
   {"action":"","oauth_code":"","rate_limit_until":"","last_state_poll_at":"",
    "want_name":""}
 
-"want_name" is the engine-provided %{want_name} — used as the OAuth `state` so
-the callback can find this want regardless of what it was named.
+"want_name" is the engine-provided %{want_name} — the want the token is asked
+for (the engine's sign-in comes back to it by name). "oauth_code" is only seen
+to know a sign-in just came back: the engine takes the code in itself.
 
-Tokens are stored in the plugin's data directory (MYWANT_PLUGIN_DATA, i.e.
-~/.mywant/plugin-data/mywant-spotify-plugin/; ~/.mywant/secrets without a
-runner) as spotify_tokens.json (NOT in args/logs).
-Credentials come from environment variables:
-  SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET
+The token comes from the engine: the server signs in to Spotify once, keeps
+the refresh token and the app's secret, and lends this script a short-lived
+access token (POST /api/v1/wants/<want>/oauth/spotify/token, for the scopes
+this type declares in its label spotify-scopes). None to lend: the engine
+answers with the sign-in page, given to the card as oauth_url. Neither the
+secret nor a refresh token is ever here.
 """
 
 import base64
@@ -31,7 +33,6 @@ from datetime import datetime, timezone
 # that shuts it in (mywant runner), and the old secrets directory when it is
 # run without one — which a sandboxed run can no longer see.
 DATA_DIR = os.environ.get("MYWANT_PLUGIN_DATA") or os.path.expanduser("~/.mywant/secrets")
-TOKENS_FILE = os.path.join(DATA_DIR, "spotify_tokens.json")
 # Our own record of when we last polled Spotify, keyed by want name. The engine
 # is supposed to round-trip last_state_poll_at through want state, but that has
 # been unreliable — when it comes back as "0" the 5s throttle never engages and
@@ -54,31 +55,6 @@ except ImportError:
 
 def progress(pct: int, msg: str = "") -> None:
     print(json.dumps({"_progress": pct, "_message": msg}, ensure_ascii=False), flush=True)
-
-
-def load_tokens() -> tuple:
-    """Return (access_token, token_expiry, refresh_token) from secrets file."""
-    try:
-        with open(TOKENS_FILE) as f:
-            d = json.load(f)
-        return d.get("access_token", ""), d.get("token_expiry", ""), d.get("refresh_token", "")
-    except (FileNotFoundError, json.JSONDecodeError):
-        return "", "", ""
-
-
-def save_tokens(access_token: str, token_expiry: str, refresh_token: str) -> None:
-    """Persist tokens to secrets file (chmod 600)."""
-    os.makedirs(os.path.dirname(TOKENS_FILE), exist_ok=True)
-    with open(TOKENS_FILE, "w") as f:
-        json.dump({"access_token": access_token, "token_expiry": token_expiry,
-                   "refresh_token": refresh_token}, f, indent=2)
-    os.chmod(TOKENS_FILE, 0o600)
-
-
-def get_credentials():
-    client_id = os.environ.get("SPOTIFY_CLIENT_ID", "").strip()
-    client_secret = os.environ.get("SPOTIFY_CLIENT_SECRET", "").strip()
-    return client_id, client_secret
 
 
 def load_poll_state(want_name: str) -> dict:
@@ -132,64 +108,52 @@ def save_poll_state(want_name: str, **fields) -> None:
         pass
 
 
-def is_token_valid(access_token: str, token_expiry: str) -> bool:
-    if not access_token or not token_expiry:
-        return False
+# What the card does with Spotify: read what is playing, and play it.
+SCOPES = "user-read-playback-state user-modify-playback-state user-read-currently-playing"
+
+
+class SignInNeeded(Exception):
+    """The engine holds no Spotify token that works: the person signs in."""
+
+    def __init__(self, url: str, reason: str):
+        super().__init__(reason or "sign-in needed")
+        self.url, self.reason = url, reason
+
+
+def borrow_token(want_name: str, renew: bool = False) -> str:
+    """An access token lent by the engine; SignInNeeded with the page to sign
+    in on when it holds none that works. renew: Spotify refused the last one."""
+    base = (os.environ.get("MYWANT_URL") or os.environ.get("MYWANT_SERVER")
+            or "http://127.0.0.1:8080").rstrip("/")
+    path = "/api/v1/wants/" + urllib.parse.quote(want_name, safe="") + "/oauth/spotify/token"
+    body = json.dumps({"scope": SCOPES, "purpose": "Spotify", "renew": renew}).encode()
+    req = urllib.request.Request(base + path, data=body, method="POST",
+                                 headers={"Content-Type": "application/json"})
+    if os.environ.get("MYWANT_TOKEN"):
+        req.add_header("Authorization", "Bearer " + os.environ["MYWANT_TOKEN"])
+    elif os.environ.get("MYWANT_USERNAME"):
+        creds = f"{os.environ['MYWANT_USERNAME']}:{os.environ.get('MYWANT_PASSWORD', '')}"
+        req.add_header("Authorization", "Basic " + base64.b64encode(creds.encode()).decode())
     try:
-        expiry = datetime.fromisoformat(token_expiry.replace("Z", "+00:00"))
-        return datetime.now(timezone.utc) < expiry
-    except Exception:
-        return False
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            return (json.loads(resp.read().decode() or "{}")).get("access_token", "")
+    except urllib.error.HTTPError as e:
+        try:
+            got = json.loads(e.read().decode() or "{}")
+        except Exception:
+            got = {}
+        if e.code == 409:
+            raise SignInNeeded(got.get("consent_url", ""), got.get("reason", "")) from None
+        raise RuntimeError(got.get("message") or got.get("details") or got.get("error") or f"HTTP {e.code}") from None
 
 
-def exchange_code(client_id: str, client_secret: str, code: str, redirect_uri: str) -> tuple:
-    """Exchange an authorization code for access_token + refresh_token."""
-    mywant_server = os.environ.get("MYWANT_SERVER", "http://localhost:8080")
-    data = urllib.parse.urlencode({
-        "grant_type": "authorization_code",
-        "code": code,
-        "redirect_uri": redirect_uri or f"{mywant_server}/api/v1/oauth/callback",
-    }).encode()
-    creds = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
-    req = urllib.request.Request(
-        "https://accounts.spotify.com/api/token",
-        data=data,
-        headers={
-            "Authorization": f"Basic {creds}",
-            "Content-Type": "application/x-www-form-urlencoded",
-        },
-    )
-    resp = urllib.request.urlopen(req, timeout=10, context=_SSL_CTX)
-    body = json.loads(resp.read().decode())
-    access = body["access_token"]
-    new_refresh = body.get("refresh_token", "")
-    expires_in = int(body.get("expires_in", 3600))
-    expiry_ts = datetime.now(timezone.utc).timestamp() + expires_in - 60
-    expiry_str = datetime.fromtimestamp(expiry_ts, timezone.utc).isoformat()
-    return access, expiry_str, new_refresh
-
-
-def refresh_token(client_id: str, client_secret: str, refresh_token_val: str):
-    data = urllib.parse.urlencode({
-        "grant_type": "refresh_token",
-        "refresh_token": refresh_token_val,
-    }).encode()
-    creds = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
-    req = urllib.request.Request(
-        "https://accounts.spotify.com/api/token",
-        data=data,
-        headers={
-            "Authorization": f"Basic {creds}",
-            "Content-Type": "application/x-www-form-urlencoded",
-        },
-    )
-    resp = urllib.request.urlopen(req, timeout=10, context=_SSL_CTX)
-    body = json.loads(resp.read().decode())
-    token = body["access_token"]
-    expires_in = int(body.get("expires_in", 3600))
-    expiry_ts = datetime.now(timezone.utc).timestamp() + expires_in - 60
-    expiry_str = datetime.fromtimestamp(expiry_ts, timezone.utc).isoformat()
-    return token, expiry_str
+def sign_in_result(e: SignInNeeded) -> dict:
+    """What the card shows when the person has to sign in: the page, and why."""
+    if e.reason:
+        msg = f"Spotify との接続が切れました（{e.reason}）。Connect to Spotify からつなぎ直してください。"
+    else:
+        msg = "Spotify とつながっていません。Connect to Spotify からつないでください。"
+    return empty_result(msg, e.url)
 
 
 def spotify_api(method: str, path: str, access_token: str, body=None) -> tuple:
@@ -219,7 +183,23 @@ def spotify_api(method: str, path: str, access_token: str, body=None) -> tuple:
             val = e.headers.get("Retry-After")
             if val and val.isdigit():
                 retry_after = int(val)
-        return e.code, {"retry_after": retry_after or 30}
+        out = {"retry_after": retry_after or 30}
+        # What Spotify said: {"error": {"status", "message", "reason"}} —
+        # NO_ACTIVE_DEVICE, PREMIUM_REQUIRED, ...
+        try:
+            err = (json.loads(e.read().decode() or "{}") or {}).get("error") or {}
+            if isinstance(err, dict):
+                out["message"] = err.get("message", "")
+                out["reason"] = err.get("reason", "")
+        except Exception:
+            pass
+        return e.code, out
+
+
+# No device to play on: the card offers to open Spotify's web player, which
+# becomes one (no_device), and the person presses ▶ again.
+NO_DEVICE_ERROR = "再生できる Spotify の端末がありません。Spotify を開いてから ▶ を押してください。"
+WEB_PLAYER_URL = "https://open.spotify.com/"
 
 
 def execute_action(action: str, token: str) -> str:
@@ -236,11 +216,17 @@ def execute_action(action: str, token: str) -> str:
             _, ddata = spotify_api("GET", "/me/player/devices", token)
             devices = (ddata or {}).get("devices") or []
             if not devices:
-                return "No available Spotify device found — open Spotify on a device first."
-            device = devices[0]
-            status2, _ = spotify_api("PUT", "/me/player/play", token, {"device_id": device.get("id")})
+                return NO_DEVICE_ERROR
+            # None of them active (a web player just opened is idle): playback
+            # is moved onto one, which wakes it and plays where it left off.
+            # (The device of /me/player/play goes in its query, not its body —
+            # given in the body it was ignored, and Spotify answered 404.)
+            device = next((d for d in devices if d.get("is_active")), devices[0])
+            status2, data2 = spotify_api("PUT", "/me/player", token,
+                                         {"device_ids": [device.get("id")], "play": True})
             if status2 not in (200, 202, 204):
-                return f"Failed to start playback on {device.get('name') or 'device'} (status {status2})."
+                why = (data2 or {}).get("message") or f"status {status2}"
+                return f"{device.get('name') or '端末'} で再生できませんでした（{why}）。"
             return ""
         if status not in (200, 202, 204):
             return f"Play failed (status {status})."
@@ -261,27 +247,6 @@ def execute_action(action: str, token: str) -> str:
     return ""
 
 
-def build_oauth_url(client_id: str, want_name: str) -> str:
-    """Authorization URL for the card's "Connect to Spotify" button.
-
-    The OAuth `state` carries the want name so /api/v1/oauth/callback can find
-    the want to hand the authorization code back to. The name arrives from the
-    engine as %{want_name} in the arg template, so the button works whatever
-    the want is called.
-    """
-    if not client_id or not want_name:
-        return ""
-    mywant_server = os.environ.get("MYWANT_SERVER", "http://127.0.0.1:8080")
-    redirect_uri = urllib.parse.quote(f"{mywant_server}/api/v1/oauth/callback", safe="")
-    scope = urllib.parse.quote("user-read-playback-state user-modify-playback-state user-read-currently-playing", safe="")
-    state = urllib.parse.quote(want_name, safe="")
-    return (
-        f"https://accounts.spotify.com/authorize"
-        f"?client_id={client_id}&response_type=code"
-        f"&redirect_uri={redirect_uri}&scope={scope}&state={state}"
-    )
-
-
 def empty_result(error: str = "", oauth_url: str = "") -> dict:
     return {
         "oauth_url": oauth_url,
@@ -296,6 +261,7 @@ def empty_result(error: str = "", oauth_url: str = "") -> dict:
         "device_name": "",
         "volume_percent": 0,
         "last_error": error,
+        "no_device": False,
     }
 
 
@@ -352,8 +318,8 @@ def main() -> None:
     state_poll_due = (now_ms - last_state_poll_at) >= interval
 
     # A rate limit is obeyed FIRST, before anything that talks to Spotify —
-    # including the token refresh, which is a request to Spotify like any other
-    # and was being made on every tick of a limited want. Whichever source
+    # including asking for a token, which may have the engine refresh it at
+    # Spotify (it used to be made on every tick of a limited want). Whichever source
     # knows about the limit is believed: the want state, or our own file for
     # when that round-trip is lost.
     limit_until = rate_limit_until or poll_state["rate_limit_until"]
@@ -368,67 +334,22 @@ def main() -> None:
     if remaining == 0 and poll_state["rate_limit_until"]:
         save_poll_state(want_name, rate_limit_until="")
 
-    # Tokens come from file, not args
-    current_token, current_expiry, refresh_tok = load_tokens()
-    # Fallback to env var if file has no refresh token (first run)
-    if not refresh_tok:
-        refresh_tok = os.environ.get("SPOTIFY_REFRESH_TOKEN", "").strip()
-
-    client_id, client_secret = get_credentials()
-
-    if not client_id or not client_secret:
-        result = empty_result(
-            "Missing Spotify credentials. "
-            "Set SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET "
-            "in ~/.mywant/config.yaml environments."
-        )
-        print(json.dumps(result, ensure_ascii=False), flush=True)
-        return
-
     # Fast path: nothing to do
     if not action and not oauth_code and not state_poll_due:
         print(json.dumps({"last_state_poll_at": str(last_state_poll_at)}, ensure_ascii=False), flush=True)
         return
 
-    # OAuth code exchange
-    consumed_oauth_code = False
-    if oauth_code:
-        progress(10, "exchanging OAuth authorization code")
-        mywant_server = os.environ.get("MYWANT_SERVER", "http://127.0.0.1:8080")
-        redirect_uri = f"{mywant_server}/api/v1/oauth/callback"
-        try:
-            current_token, current_expiry, refresh_tok = exchange_code(
-                client_id, client_secret, oauth_code, redirect_uri
-            )
-            save_tokens(current_token, current_expiry, refresh_tok)
-            consumed_oauth_code = True
-        except Exception as e:
-            result = empty_result(f"OAuth code exchange failed: {e}")
-            result["oauth_code"] = ""
-            print(json.dumps(result, ensure_ascii=False), flush=True)
-            return
-
-    if not refresh_tok:
-        result = empty_result(
-            "Spotify authorization required. Click the button below to connect.",
-            build_oauth_url(client_id, want_name),
-        )
-        print(json.dumps(result, ensure_ascii=False), flush=True)
+    # The token is the engine's, lent (a code just sent back from the sign-in
+    # is taken in by the engine on this same ask).
+    progress(20, "borrowing a Spotify token")
+    try:
+        new_token = borrow_token(want_name)
+    except SignInNeeded as e:
+        print(json.dumps(sign_in_result(e), ensure_ascii=False), flush=True)
         return
-
-    # Refresh access token if expired or missing
-    new_token  = current_token
-    new_expiry = current_expiry
-
-    if not is_token_valid(current_token, current_expiry):
-        progress(20, "refreshing access token")
-        try:
-            new_token, new_expiry = refresh_token(client_id, client_secret, refresh_tok)
-            save_tokens(new_token, new_expiry, refresh_tok)
-        except Exception as e:
-            result = empty_result(f"Token refresh failed: {e}")
-            print(json.dumps(result, ensure_ascii=False), flush=True)
-            return
+    except Exception as e:
+        print(json.dumps(empty_result(f"Spotify の許可をサーバーから借りられませんでした: {e}"), ensure_ascii=False), flush=True)
+        return
 
     # Execute pending action
     executed_action = False
@@ -463,20 +384,20 @@ def main() -> None:
         }
         if executed_action:
             result["spotify_action"] = ""
-        if consumed_oauth_code:
-            result["oauth_code"] = ""
         print(json.dumps(result, ensure_ascii=False), flush=True)
         return
 
     if status == 401:
-        progress(75, "token expired, refreshing")
+        # Refused the token lent: a new one, once.
+        progress(75, "token refused, borrowing a new one")
         try:
-            new_token, new_expiry = refresh_token(client_id, client_secret, refresh_tok)
-            save_tokens(new_token, new_expiry, refresh_tok)
+            new_token = borrow_token(want_name, renew=True)
             status, data = spotify_api("GET", "/me/player", new_token)
+        except SignInNeeded as e:
+            print(json.dumps(sign_in_result(e), ensure_ascii=False), flush=True)
+            return
         except Exception as e:
-            result = empty_result(f"Token refresh on 401: {e}")
-            print(json.dumps(result, ensure_ascii=False), flush=True)
+            print(json.dumps(empty_result(f"Spotify の許可をサーバーから借りられませんでした: {e}"), ensure_ascii=False), flush=True)
             return
 
     result = empty_result()
@@ -486,8 +407,6 @@ def main() -> None:
         result["rate_limit_until"] = ""
     if executed_action:
         result["spotify_action"] = ""
-    if consumed_oauth_code:
-        result["oauth_code"] = ""
 
     if status == 200 and data:
         item = data.get("item") or {}
@@ -520,6 +439,7 @@ def main() -> None:
     # playing" otherwise, silently masking the real cause).
     if action_error:
         result["last_error"] = action_error
+        result["no_device"] = action_error == NO_DEVICE_ERROR
 
     progress(100, result.get("track_name") or "no playback")
     print(json.dumps(result, ensure_ascii=False), flush=True)

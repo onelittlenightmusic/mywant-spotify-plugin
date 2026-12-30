@@ -10,18 +10,16 @@ wantType:
 
       Prerequisites:
         1. Create a Spotify Developer App at https://developer.spotify.com/dashboard
-           Add http://127.0.0.1:8080/api/v1/oauth/callback as a Redirect URI.
-           (Spotify prohibits "localhost" — must use 127.0.0.1)
-        2. Add credentials to ~/.mywant/config.yaml environments:
-             SPOTIFY_CLIENT_ID: <your client id>
-             SPOTIFY_CLIENT_SECRET: <your client secret>
-        3. Deploy this want with a fixed name, e.g. "my-spotify".
-        4. Run the OAuth setup script:
-             SPOTIFY_CLIENT_ID=xxx SPOTIFY_CLIENT_SECRET=yyy \
-               python3 ~/.mywant/custom-types/mywant-spotify-plugin/oauth_helper.py \
-               --want-name my-spotify
-           Authorize in the browser. The refresh token is stored automatically.
-           (Optional fallback: set SPOTIFY_REFRESH_TOKEN in config.yaml instead.)
+           Add <the server as your browser reaches it>/api/v1/oauth/callback as a
+           Redirect URI — http://127.0.0.1:8080/api/v1/oauth/callback on this
+           machine (Spotify prohibits "localhost"); on another, the address set
+           with `mywant config set public_url`.
+        2. Add credentials to the server's config environments:
+             mywant config env set SPOTIFY_CLIENT_ID <your client id>
+             mywant config env set SPOTIFY_CLIENT_SECRET <your client secret>
+        3. Deploy the want, and press "Connect to Spotify" on its card.
+      The server signs in to Spotify and keeps the token; the script borrows a
+      short-lived access token from it for the scopes below (spotify-scopes).
     version: '1.0'
     category: media
     pattern: independent
@@ -29,6 +27,9 @@ wantType:
       # What the robot reads a request against, when it asks Laya which want
       # it is: the type in a few words of its own (laya-option).
       laya-option: "Spotifyで流れている曲を見る"
+      # What the script may borrow the server's Spotify token for
+      # (POST /api/v1/wants/{id}/oauth/spotify/token).
+      spotify-scopes: "user-read-playback-state user-modify-playback-state user-read-currently-playing"
       aliases: "spotify,music,音楽"
       riffable: source
       user-control: "true"
@@ -184,6 +185,15 @@ wantType:
       fetchFrom: mrs_raw_output
       onFetchData: "volume_percent"
 
+    - name: no_device
+      description: Play found no Spotify device to play on — the card offers to open the web player
+      type: bool
+      label: current
+      persistent: false
+      initialValue: false
+      fetchFrom: mrs_raw_output
+      onFetchData: "no_device"
+
     - name: last_error
       description: Last error message from the Spotify API
       type: string
@@ -243,13 +253,31 @@ wantType:
       onFetchData: "oauth_url"
 
     - name: oauth_code
-      description: Authorization code from Spotify OAuth flow. Set by /oauth/callback handler. Cleared by the monitor script returning oauth_code="" via fetchFrom after processing.
+      description: Authorization code from the Spotify sign-in. Set by /oauth/callback; taken in, and cleared, by the server when the script next borrows a token.
       type: string
       label: current
       persistent: true  # survive the restart the OAuth callback itself triggers (see engine prepareForRestart)
       initialValue: ""
-      fetchFrom: mrs_raw_output
-      onFetchData: "oauth_code"
+
+    # The server's sign-in (engine types/oauth_token.go) keeps these on the want.
+    - name: auth_url
+      description: Spotify's sign-in page, when the server holds no token that works
+      type: string
+      label: current
+      persistent: true
+      initialValue: ""
+    - name: authorized
+      description: Whether the server's Spotify token works
+      type: bool
+      label: current
+      persistent: true
+      initialValue: false
+    - name: oauth_redirect_uri
+      description: Where the sign-in came back to; the code exchange sends the same
+      type: string
+      label: current
+      persistent: true
+      initialValue: ""
 
     # MRS agent config fields (read by monitor_mrs_agent from state)
     - name: skill_path
