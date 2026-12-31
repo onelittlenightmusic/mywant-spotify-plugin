@@ -102,7 +102,7 @@ wantType:
       icon: music
       description: いつも聴く時間帯に、止まっていれば知らせる
       tell:
-        usual: {least: 10}
+        # usual: {least: 10}   # djtest: off to try DJ on fly
         if: "!is_playing && !oauth_url && !last_error"
         say: "いつも音楽を聴く時間ですね。かけましょうか？"
         open: かける
