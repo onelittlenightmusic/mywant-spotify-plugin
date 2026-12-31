@@ -1,0 +1,33 @@
+# 音楽担当のキャラクター。Spotify の want を見ていて、伝えることがあるときだけ
+# 人のところまで歩いて来て一言話す。「はい」と言われたら、そりに乗せて
+# Spotify まで連れて行き、代わりにつなぎ直しのページを開く・曲をかける。
+#
+#   mywant characters apply -f characters/dj.yaml
+#
+# 何を伝えるかの条件と言葉は want type の側（spotify.yaml の capabilities の tell）。
+apiVersion: mywant.io/v1
+kind: Character
+metadata:
+  name: DJ
+  labels:
+    theme: music
+spec:
+  avatar: "🎧"
+  color: "#1db954"
+  ride:
+    vehicle: sled
+  watch:
+    beside: spotify
+    hours: 8-24
+    perDay: 10
+    triggers:
+      - wantType: spotify
+        capability: reconnect          # つながりが切れていたら
+        enabled: true
+        actions:
+          yes: [ride, {takeTo: want}, {use: open_auth}]
+      - wantType: spotify
+        capability: usual_time         # いつも聴く時間帯に、止まっていれば
+        enabled: true
+        actions:
+          yes: [ride, {takeTo: want}, {use: show_play}]   # 再生は本人が押す

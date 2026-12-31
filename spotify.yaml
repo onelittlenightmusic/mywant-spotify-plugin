@@ -74,6 +74,60 @@ wantType:
       if: is_playing
       onChange: is_playing
 
+  # DJ（characters/dj.yaml）が見張って知らせに来る。はいで乗せてここまで連れて来て、
+  # 代わりにつなぎ直しのページを開く・曲を流す。
+  capabilities:
+    - name: reconnect
+      icon: plug
+      description: Spotify とのつながりが切れていたら知らせる
+      tell:
+        if: oauth_url
+        say: "Spotify とつながっていません。つなぎ直しますか？"
+        open: つなぎ直す
+        later: あとで
+        once: "{day}"
+    - name: open_auth
+      icon: log-in
+      description: Spotify のつなぎ直しのページを開く
+      by:
+        character: true
+        needs: [ride]
+        leaves: [confirm]
+      auto:
+        card: maximize
+        say: ここで Spotify にログインし直してください
+        open: {url: oauth_url}
+        guideBy: rider
+    - name: usual_time
+      icon: music
+      description: いつも聴く時間帯に、止まっていれば知らせる
+      tell:
+        usual: {least: 10}
+        if: "!is_playing && !oauth_url && !last_error"
+        say: "いつも音楽を聴く時間ですね。かけましょうか？"
+        open: かける
+        later: あとで
+        once: "{day}"
+    - name: play
+      icon: play
+      description: 再生する
+      by:
+        character: true
+        needs: [ride]
+      auto:
+        card: maximize
+        say: 再生しますね
+        set: {spotify_action: play}
+    - name: show_play
+      icon: play
+      description: カードを開いて、再生ボタンを押すよう促す（押すのは本人）
+      by:
+        character: true
+        needs: [ride]
+      auto:
+        card: maximize
+        say: 再生ボタンを押すと始まりますよ。どうぞ。
+
   parameters:
     # X on this card marks the ALBUM, not the track.
     #
